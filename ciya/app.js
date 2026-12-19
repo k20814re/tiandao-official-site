@@ -1,8 +1,49 @@
 'use strict';const BASE='https://neudoobubihlenjnvvpz.supabase.co';const KEY='sb_publishable_3Mo2hHZR-qTTHtDIx0rp1Q_NE6Tgvlf';const $=id=>document.getElementById(id);let token='',uid='',epoch=0,page='設備互聯';const routes={'AI 聊天':null,'AI 聯合議事':null,'設備互聯':['devices','name,kind,last_seen_at,revoked_at'],'手機鏡頭':['vision_tasks','id,status,created_at,photo_deleted_at'],'課堂學習':null,'雲端同步':null,'知識記憶':null,'算力分配':['compute_tasks','id,status,created_at'],'全屋智能':null,'自主創作':null,'安全管理':null,'雲端導師':['teacher_tasks','id,status,created_at'],'LifeGuard':['lifeguard_drills','id,scenario,status,created_at,expected_sim_activation,external_dispatch']};
+// CIYA cloud record views. Existing owner-only RLS is authoritative.
+const recordViews={
+ '課堂學習':{note:'課堂端仍使用 VoiceLink 本機轉寫。以下是已同步至雲端的場次與上傳紀錄；不代表即時字幕、完整課程或錄音已驗收。',sections:[
+  {title:'課堂場次',table:'classroom_sessions',fields:'id,title,status,created_at',display:x=>[x.title||'未命名課堂','狀態：'+x.status]},
+  {title:'課堂及設備上傳（所有類型）',table:'device_uploads',fields:'id,size_bytes,sha256,created_at',display:x=>['上傳紀錄','大小：'+(x.size_bytes==null?'未提供':Number(x.size_bytes).toLocaleString('zh-TW')+' bytes'),'SHA-256：'+(x.sha256?'已記錄，未於此頁驗證':'未提供')]}]},
+ '雲端同步':{note:'以下只顯示雲端收到的紀錄，不代表設備本機與雲端已逐檔比對。',sections:[
+  {title:'設備上傳',table:'device_uploads',fields:'id,size_bytes,sha256,created_at',display:x=>['上傳紀錄','大小：'+(x.size_bytes==null?'未提供':Number(x.size_bytes).toLocaleString('zh-TW')+' bytes'),'SHA-256：'+(x.sha256?'已記錄':'未提供')]}]},
+ '知識記憶':{note:'唯讀查詢，核准狀態取自資料庫。未核准資料不可當作正式記憶；本頁不修改任何核准結果。',sections:[
+  {title:'知識',table:'knowledge',fields:'id,title,approved,created_at',display:x=>[x.title||'未命名知識',x.approved===true?'已核准':'未核准']},
+  {title:'記憶',table:'memories',fields:'id,category,approved,created_at',display:x=>['類別：'+x.category,x.approved===true?'已核准':'未核准']}]},
+ 'AI 聯合議事':{note:'顯示既有 public 議事紀錄；與自動議事複審資料庫分開。本頁不啟動新議事或替代複審。',sections:[
+  {title:'議事場次',table:'council_sessions',fields:'id,topic,rounds,status,created_at',display:x=>[x.topic||'議事','預定輪數：'+x.rounds,'狀態：'+x.status]},
+  {title:'議事回應索引',table:'council_messages',fields:'id,provider,round_no,provenance,created_at',display:x=>[x.provider||'未標示來源','第 '+x.round_no+' 輪','來源：'+x.provenance]}]},
+ '安全管理':{note:'唯讀稽核紀錄；無紀錄不代表沒有事件。設備控制、救援通報及權限變更仍須專用驗收。',sections:[
+  {title:'安全稽核',table:'audit_logs',fields:'id,event_type,created_at',display:x=>[x.event_type||'稽核事件']}]}
+};
+async function renderRecordView(spec,my){
+ const root=$('view');
+ root.append(el('p',spec.note));
+ const blocks=spec.sections.map(section=>{
+  const block=el('article',''),h=el('h3',section.title),summary=el('p','正在讀取…');block.append(h,summary);root.append(block);
+  return {section,block,summary};
+ });
+ await Promise.all(blocks.map(async({section,block,summary})=>{
+  try{
+   const params=new URLSearchParams({select:section.fields,user_id:'eq.'+uid,order:'created_at.desc',limit:'30'});
+   const rows=await request('/rest/v1/'+section.table+'?'+params);
+   if(my!==epoch)return;
+   if(!Array.isArray(rows))throw Error('回傳格式異常');
+   summary.textContent=rows.length?'顯示最近 '+rows.length+' 筆（最多 30 筆）':'目前沒有可見的雲端紀錄。';
+   for(const x of rows){const item=el('section','');item.style.padding='10px 0';item.style.borderTop='1px solid #4d4029';
+    for(const [i,line] of section.display(x).entries())item.append(el(i===0?'h4':'p',line));
+    item.append(el('small','時間：'+date(x.created_at)));block.append(item);}
+  }catch(e){
+   if(my!==epoch)return;
+   if(e.code===401){clear();status('登入已失效，請重新登入');return;}
+   summary.textContent='讀取失敗：'+e.message+'；不顯示假資料。';
+  }
+ }));
+ if(my===epoch)status('雲端已登入 · 最近查詢 '+date(new Date()));
+}
 function el(tag,t){let n=document.createElement(tag);n.textContent=t;return n}function status(t){$('status').textContent=t}function clear(){chatState=newChat();epoch++;token='';uid='';$('view').replaceChildren();$('login').hidden=false;$('tools').hidden=true;status('尚未登入')}
 async function request(path,opts={},auth=token){let r=await fetch(BASE+path,{...opts,cache:'no-store',headers:{apikey:KEY,...(auth?{Authorization:'Bearer '+auth}:{}),...(opts.headers||{})},signal:AbortSignal.timeout(12000)});if(!r.ok){let e=new Error('HTTP '+r.status);e.code=r.status;throw e}return r.status===204?null:r.json()}
 function date(v){return v?new Date(v).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'}):'無紀錄'}function renderRow(x){let a=el('article','');if(page==='設備互聯'){a.append(el('h3',x.name||'未命名設備'),el('p','種類：'+x.kind),el('p','最後心跳：'+date(x.last_seen_at)));let age=Date.now()-Date.parse(x.last_seen_at);a.append(el('p',x.revoked_at?'已撤銷':Number.isFinite(age)&&age>=0&&age<180000?'近期有心跳（3分鐘內）':'心跳逾時或未知；不等同設備故障'))}else{a.append(el('h3',x.scenario||x.status||'紀錄'),el('p','時間：'+date(x.created_at)),el('small','ID：'+x.id));if(page==='LifeGuard')a.append(el('p','演練規則預期 SIM：'+(x.expected_sim_activation?'啟動':'不啟動')+'；外部通報：'+(x.external_dispatch?'異常：需查核':'禁止')));if(page==='手機鏡頭')a.append(el('p','原始照片清理：'+date(x.photo_deleted_at)))}return a}
-async function load(){let my=++epoch,p=page;$('heading').textContent=p;$('view').replaceChildren();for(const b of $('nav').children)b.setAttribute('aria-current',String(b.textContent===p));if(!token){$('view').append(el('p','請先登入。'));return}if(p==='AI 聊天'){renderChat();return}if(p==='LifeGuard')$('view').append(el('article','演練專用，未接通實體 SIM、119 或正式救援通報。空白紀錄不代表安全。'));if(p==='手機鏡頭'){let a=el('a','前往既有手機相機頁面');a.href='https://ciya-ai.pages.dev/camera.html';a.rel='noreferrer';$('view').append(a)}let route=routes[p];if(!route){$('view').append(el('article','尚未整合至本控制中心；不提供模擬操作。'));return}let loading=el('p','讀取真實雲端資料…');$('view').append(loading);try{let [table,fields]=route;let q=new URLSearchParams({select:fields,user_id:'eq.'+uid,order:table==='devices'?'last_seen_at.desc.nullslast':'created_at.desc',limit:'30'});let rows=await request('/rest/v1/'+table+'?'+q);if(my!==epoch)return;loading.remove();if(!Array.isArray(rows))throw Error('回傳格式異常');if(!rows.length)$('view').append(el('p','目前沒有可見紀錄。'));else rows.forEach(x=>$('view').append(renderRow(x)));status('雲端已登入 · 最近查詢 '+date(new Date()))}catch(e){if(my!==epoch)return;if(e.code===401){clear();status('登入已失效，請重新登入');return}loading.textContent='讀取失敗：'+e.message+'；不顯示假資料。'}}
+async function load(){let my=++epoch,p=page;$('heading').textContent=p;$('view').replaceChildren();for(const b of $('nav').children)b.setAttribute('aria-current',String(b.textContent===p));if(!token){$('view').append(el('p','請先登入。'));return}if(p==='AI 聊天'){renderChat();return}if(recordViews[p]){await renderRecordView(recordViews[p],my);return}if(p==='LifeGuard')$('view').append(el('article','演練專用，未接通實體 SIM、119 或正式救援通報。空白紀錄不代表安全。'));if(p==='手機鏡頭'){let a=el('a','前往既有手機相機頁面');a.href='https://ciya-ai.pages.dev/camera.html';a.rel='noreferrer';$('view').append(a)}let route=routes[p];if(!route){$('view').append(el('article','尚未整合至本控制中心；不提供模擬操作。'));return}let loading=el('p','讀取真實雲端資料…');$('view').append(loading);try{let [table,fields]=route;let q=new URLSearchParams({select:fields,user_id:'eq.'+uid,order:table==='devices'?'last_seen_at.desc.nullslast':'created_at.desc',limit:'30'});let rows=await request('/rest/v1/'+table+'?'+q);if(my!==epoch)return;loading.remove();if(!Array.isArray(rows))throw Error('回傳格式異常');if(!rows.length)$('view').append(el('p','目前沒有可見紀錄。'));else rows.forEach(x=>$('view').append(renderRow(x)));status('雲端已登入 · 最近查詢 '+date(new Date()))}catch(e){if(my!==epoch)return;if(e.code===401){clear();status('登入已失效，請重新登入');return}loading.textContent='讀取失敗：'+e.message+'；不顯示假資料。'}}
 
 const roleNames=['原始小 o','8+9','毒舌','管家','工程師','老師','搞笑','冷酷','自訂角色'];
 function newChat(){return {role:'1',custom:'',draft:'',messages:[],busy:false,status:'請選擇角色後輸入訊息。'}}
@@ -44,3 +85,4 @@ function renderChat(){
 }
 
 Object.keys(routes).forEach(p=>{let b=el('button',p);b.onclick=()=>{page=p;load()};$('nav').append(b)});$('login').onsubmit=async e=>{e.preventDefault();$('signin').disabled=true;try{let r=await request('/auth/v1/token?grant_type=password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:$('email').value,password:$('password').value})},'');if(!r.access_token||!r.user?.id)throw Error('登入回傳不完整');token=r.access_token;uid=r.user.id;$('login').hidden=true;$('tools').hidden=false;await load()}catch(e){status('登入失敗：'+e.message)}finally{$('password').value='';$('signin').disabled=false}};$('refresh').onclick=load;$('logout').onclick=async()=>{let old=token;clear();try{await request('/auth/v1/logout?scope=local',{method:'POST'},old)}catch{status('已清除本頁登入；伺服器登出未確認')}};load();
+
